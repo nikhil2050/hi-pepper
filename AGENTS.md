@@ -1,0 +1,235 @@
+# Agent Instructions — hi-pepper
+
+> **Single source of truth.** This file applies to any coding agent (Codex, Claude Code,
+> Gemini CLI, Cursor, Copilot, Windsurf, Cline, Aider, OpenCode, …). Tool-specific files
+> (`CLAUDE.md`, `GEMINI.md`, `.cursor/rules/`, `.github/copilot-instructions.md`,
+> `.windsurfrules`, `.clinerules`, `.aider.conf.yml`) only point here. Edit this file,
+> not the pointers.
+
+This repository's reference implementation is `sample/` (a Company Research Agent).
+When writing new agentic code, **mirror the structure, layering, and conventions of `sample/`**
+and use the same stack where possible:
+
+> Python 3.11+ · LangChain · LangGraph · Langfuse SDK v4 · Gemini (free tier) · Tavily
+
+The project roadmap (`docs/Chatbot Backbone_ Architecture, Build Spec and Tracker.md`) says:
+build the core by hand first, then compare with the framework. When you reach the framework
+step, use the `sample/` style below rather than inventing a new one.
+
+---
+
+## 1. Repository layout
+
+Follow this layout for any new agent pipeline:
+
+```
+<feature>/
+├── .env                  # secrets (never commit); .env.example with fakes
+├── requirements.txt
+├── config.py             # centralized constants; no literals scattered in code
+├── tools.py              # LangChain @tool functions + ALL_TOOLS list
+├── guardrails.py         # plain-Python input/output safety
+├── agents/
+│   ├── <name>_agent.py   # one file per agent/chain, each exposes run_<name>()
+├── orchestrator.py       # LangGraph StateGraph wiring + Langfuse tracing
+├── evaluators.py         # scores attached after the run
+└── main.py               # CLI entry point
+```
+
+Rules:
+- **One file per agent.** Keep orchestration out of agent files and agent logic out of the orchestrator.
+- **Tools are infrastructure, not prompts.** Put every `@tool` in `tools.py` and export `ALL_TOOLS`.
+- **Guardrails are plain Python.** They must work even if the model misbehaves.
+- **Config is centralized.** Model name, app version, limits, and blocked words live in `config.py`.
+- **No hard-coded provider/model names outside config.** Respect the provider gate from the roadmap.
+
+---
+
+## 2. File conventions (match `sample/` exactly)
+
+### Header + section comments
+Every module starts with a short block comment stating **what it is and why it exists**:
+
+```python
+# orchestrator.py
+# The orchestrator wires all three agents into a LangGraph StateGraph.
+#
+# Flow:
+#   START → input_guardrails → research → analysis → report → output_guardrails → END
+```
+
+Use the `# ── SECTION ────` divider style for major sections, and inline `#` comments to
+explain **why** a line exists, not what it does. Keep docstrings on every public function.
+
+### Naming
+- `run_<agent>(..., langfuse_handler)` for agent entry points.
+- `node_<step>(state, ...) -> dict` for graph nodes.
+- `build_graph(handler)`, `run_<pipeline>_pipeline(...)` for orchestration.
+- `check_*` / `run_*_guardrails` for guardrails, `evaluate_*` / `attach_scores` for evals.
+- `ALL_TOOLS` for the exported tool list.
+
+### Entry point
+`main.py` must load `.env` **before** importing Langfuse or LangChain:
+
+```python
+from dotenv import load_dotenv
+load_dotenv()   # loads .env BEFORE any langfuse or langchain imports
+
+from orchestrator import run_research_pipeline
+```
+
+### Comments for a learner (required)
+
+The maintainer knows **basic Python, LangChain, LangGraph, and Langfuse**, and is new to
+most other concepts. Write code so a beginner can read it top to bottom:
+
+- Add a plain-language `#` comment for every concept outside that base knowledge —
+  for example: decorators, `TypedDict`/type hints, generics, async/await, generators,
+  regular expressions, closures/lambdas, `with` context managers, Pydantic, HTTP/SSE,
+  Docker, SQL, embeddings/vector search/RAG.
+- Explain **what the concept is** and **why it is used here**, in one or two short lines.
+  Prefer a brief analogy over jargon where it helps.
+- Put the comment directly above the line it explains; keep it short so the code stays readable.
+- Do **not** over-comment trivial Python (`x = 1`, imports you already know). Comment the
+  unfamiliar part, not every line.
+- Docstrings should state inputs, outputs, and side effects for every public function.
+- Keep comments accurate: never simplify in a way that becomes wrong.
+
+Use a consistent prefix so learners can spot them, e.g. `# Beginner: ...`.
+The files in `sample/` are annotated this way — treat them as the worked example.
+
+---
+
+## 3. LangChain style
+
+- Use **LCEL** composition — `prompt | llm | parser` — for deterministic steps.
+- Use `ChatPromptTemplate.from_messages([...])` for chat prompts; put strict output
+  contracts in the system message and request JSON-only output where structured data is needed.
+- Use `JsonOutputParser` for structured extraction and `StrOutputParser` for prose.
+  Wrap parsing in `try/except` and return a safe fallback dict/value.
+- Choose temperature by task: `0.1` for extraction, `0.3` for factual research,
+  `0.5` for readable prose.
+- Always set `max_retries` on the model.
+- Prefer **`create_agent(model=..., tools=ALL_TOOLS, system_prompt=...)`** (LangChain 1.x /
+  canonical API) over legacy `create_react_agent` + `AgentExecutor`.
+  Invoke with `{"messages": [("user", ...)]}` and read `result["messages"][-1].content`.
+  Set `recursion_limit` to prevent infinite tool loops.
+- Tools: decorate plain functions with `@tool`, give a docstring the model can act on,
+  and return a string.
+- Pass the Langfuse handler through run config, never as a global:
+  `config={"callbacks": [langfuse_handler]}`.
+
+When to use **agent** vs **chain**:
+- Agent (`create_agent`): the model must choose tools and loop (search, RAG, SQL, actions).
+- Chain (LCEL): a single deterministic transformation (extract JSON, write Markdown).
+
+---
+
+## 4. LangGraph style
+
+Define an explicit, typed state contract with `TypedDict`:
+
+```python
+class ResearchState(TypedDict):
+    company_name:  str
+    clean_input:   Optional[str]
+    research_raw:  Optional[str]
+    analysis_data: Optional[dict]
+    final_report:  Optional[str]
+    error:         Optional[str]
+    trace_id:      Optional[str]
+```
+
+Rules:
+- Each node receives the full state and returns **only the keys it changed**
+  (`dict` partial update); LangGraph merges it.
+- Use an `error` field + `if state.get("error"): return {}` for skip semantics.
+  Prefer conditional edges for real branching when the graph grows.
+- Wire nodes in `build_graph(handler)`; inject the handler with a lambda only where needed.
+- `graph.set_entry_point(...)`, `graph.add_edge(...)`, `graph.add_edge(..., END)`,
+  then `graph.compile()` and `graph.invoke(initial_state)`.
+- Read fallbacks with `or`, not `dict.get` defaults (a present-but-`None` key wins).
+
+---
+
+## 5. Langfuse SDK v4 style
+
+Use the SDK v4 API shown in `sample/`:
+
+```python
+from langfuse import get_client, propagate_attributes
+from langfuse.langchain import CallbackHandler
+```
+
+Pipeline pattern:
+1. `langfuse = get_client()` and one `CallbackHandler()` per run.
+2. Wrap the whole pipeline in a **root span**:
+   `with langfuse.start_as_current_observation(as_type="span", name=..., input=...) as root_span:`
+3. Inside, `with propagate_attributes(session_id=..., user_id=..., tags=[...], version=APP_VERSION, trace_name=...):`
+   so every child span inherits trace-level attributes.
+4. Pass the handler into every agent/chain — `CallbackHandler` auto-creates generations
+   for each LLM call and spans for tools. Do not hand-instrument inside agents.
+5. Emit `langfuse.create_event(name=..., metadata={...})` at decision points
+   (guardrail check/pass/block, agent start/complete).
+6. After the span closes, read the trace id (`getattr(root_span, "trace_id", None)`)
+   and call `attach_scores(...)`.
+7. Always `langfuse.flush()` in scripts so buffered events are sent.
+
+Concept → code mapping to preserve:
+Session · Trace · Span · Generation · Event · User · Tags · Version · Score · Guardrail.
+
+---
+
+## 6. Guardrails style
+
+- `GuardrailError(Exception)` is raised to block; no exception means continue.
+- Input guardrails run before any tokens are spent: non-empty, max length, content policy.
+- Output guardrails run after the agent: non-empty check, PII masking (never raises,
+  always returns).
+- Provide `run_input_guardrails()` and `run_output_guardrails()` convenience runners.
+- Keep them deterministic and dependency-free (regex/plain Python), not model-based.
+
+---
+
+## 7. Evaluators style
+
+- Evaluation is **post-hoc** and attaches scores by `trace_id`; it is not part of generation.
+- Support the score types from the sample: `NUMERIC`, `CATEGORICAL`, `BOOLEAN`.
+- Use `langfuse.create_score(trace_id=..., name=..., value=..., data_type=..., comment=...)`
+  then `langfuse.flush()`.
+- Be explicit that heuristic scores are not an LLM judge; add LLM-as-judge via the
+  Langfuse UI or a separate evaluator when needed.
+
+---
+
+## 8. Safety, cost, and free-tier discipline
+
+- Use only free-tier friendly defaults and keep them in `config.py` (verify model names
+  at the provider console — names and limits change).
+- Cap search results, tool iterations (`recursion_limit`), and input length.
+- Treat all free hosted LLMs as data-logging services: only send sample/public data.
+- Never hard-code API keys; read from environment via `.env`.
+- Mark uncertain library APIs, model names, or limits with a `VERIFY` comment and check
+  current docs before relying on them.
+
+---
+
+## 9. When implementing a new feature
+
+1. Re-read the matching `sample/` file and copy its shape (header comment, sections, naming).
+2. Add/extend `config.py` constants instead of literals.
+3. Put tools in `tools.py` and export them via `ALL_TOOLS`.
+4. Add a `agents/<name>_agent.py` exposing `run_<name>(..., langfuse_handler)`.
+5. Extend the `TypedDict` state and add `node_<step>` functions in `orchestrator.py`.
+6. Instrument with the root span + `propagate_attributes`, events, and post-run scores.
+7. Update `main.py` with a runnable test case and run it end-to-end.
+8. If a pattern deviates from `sample/`, note why in a comment or in `docs/`.
+
+### Anti-patterns (avoid)
+- A single mega-prompt doing search + extraction + prose in one call.
+- Provider/model names scattered across modules.
+- Manual span code inside agents instead of the `CallbackHandler`.
+- Langfuse handler passed as a global or module-level singleton.
+- Hard-coded `dict.get(key, default)` where the key may exist as `None` (use `or`).
+- Swallowing agent/parse errors without emitting an event.
+- Legacy `AgentExecutor` in new LangChain 1.x code.

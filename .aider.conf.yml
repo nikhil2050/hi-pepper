@@ -1,0 +1,4 @@
+# Aider configuration
+# Makes Aider read AGENTS.md as its conventions file (single source of truth).
+read:
+  - AGENTS.md

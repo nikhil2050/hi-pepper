@@ -1,0 +1,12 @@
+---
+description: Repository-wide coding style and architecture (LangChain, LangGraph, Langfuse)
+alwaysApply: true
+---
+
+Read and follow `AGENTS.md` at the repository root. It is the single source of truth for
+this project's architecture, conventions, and LangChain / LangGraph / Langfuse usage.
+
+When writing code, mirror the structure and style of `sample/`. Keep configuration
+centralized, tools in `tools.py`, guardrails in plain Python, orchestration in a
+LangGraph `StateGraph`, and tracing via Langfuse SDK v4. Never hard-code provider/model
+names or API keys.
