@@ -208,9 +208,28 @@ Session · Trace · Span · Generation · Event · User · Tags · Version · Sc
   at the provider console — names and limits change).
 - Cap search results, tool iterations (`recursion_limit`), and input length.
 - Treat all free hosted LLMs as data-logging services: only send sample/public data.
-- Never hard-code API keys; read from environment via `.env`.
+- Never hard-code API keys; the app reads them from the environment via `.env`.
 - Mark uncertain library APIs, model names, or limits with a `VERIFY` comment and check
   current docs before relying on them.
+
+### Never read `.env` — it holds the maintainer's real secrets
+
+`.env` is private. **No agent may read it, or read from it indirectly.** That means:
+
+- Do not open, `cat`, `head`, `tail`, `less`, `grep`, `diff`, `od`, `xxd`, or otherwise
+  display `.env` — with the editor, the shell, a subagent, an MCP tool, or a script.
+- Do not copy it, move it, stage it, or paste its contents into a chat, a commit, a
+  log, an issue, or a Langfuse trace.
+- Do not read it "just to check which keys exist" and do not write it either. Creation
+  and editing of `.env` is the maintainer's job, done by hand.
+- **Read `.env.example` instead.** It is the documented contract: every variable with a
+  fake value, safe to print. If a variable is missing from `.env.example`, say so and
+  ask — never go looking for the real value in `.env`.
+- If a task appears to need a real secret, **stop and ask** the maintainer to run the
+  command or export the variable.
+- `opencode.json` machine-enforces this for OpenCode (deny `read`/`edit` on `.env*`,
+  deny any `shell` command whose text contains `.env`). Do not weaken or delete those
+  rules; every other agent honors this section.
 
 ### Ollama is the last option — do not install it
 

@@ -22,3 +22,8 @@ venv/
 
 # ── Langfuse local cache ────────────────
 .langfuse
+
+# ── Local-only reference code ───────────
+# `sample/` is the worked example AGENTS.md points at. 
+sample/*
+

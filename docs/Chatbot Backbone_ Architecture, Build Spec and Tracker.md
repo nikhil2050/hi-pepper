@@ -2,7 +2,7 @@
 
 > Planning stage. Free-tier limits, licences, library APIs, and model names change often. Items marked **VERIFY** must be checked in current docs before you rely on them.
 
-**Changes in this version:** free hosted LLMs are now the primary choice, selected by a config flag, with Ollama as a local backup (sections 1, 7, 8); researched free LLM options added (section 7); provider code, fallback chain, and tests added and run (section 8); tracker, working agreement, and risks updated.
+**Changes in this version:** added section 13.8, a 28-point agentic AI principles checklist with stage markers, and extra audit, kill-switch, and reproducibility fields in the data model.
 
 ## 1. Decisions
 
@@ -120,7 +120,10 @@ chatbot-backbone/
 | `documents` | id, tenant_id, source, title, status | 3 |
 | `chunks` | id, tenant_id, document_id, text, embedding, metadata | 3 |
 | `memories` | id, tenant_id, end_user_id, fact, created_at | 2 |
-| `tool_calls` | id, tenant_id, message_id, tool, args, result, approved_by | 4 |
+| `tool_calls` | id, tenant_id, message_id, tool, args, result, schema_valid, approved_by | 4 |
+| `agents` | id, tenant_id, parent_id (empty until Stage C), name, role, owner_user_id, system_prompt, prompt_version, scope, tool_allowlist, data_sources, escalation_rules, enabled (kill switch), version, active | 4 |
+| `agent_runs` | id, tenant_id, agent_id, parent_run_id, conversation_id, input, output, tools_used, model, model_version, temperature, input_tokens, output_tokens, latency_ms, status, grounded, idempotency_key, created_at | 4 |
+| `approvals` | id, tenant_id, agent_run_id, requested_action, amount, status, approved_by, decided_at | 4 |
 
 Store only a hash of API keys, never the raw key.
 
@@ -815,7 +818,7 @@ Tasks 1 to 6 have starter code above; tasks 7 to 10 get their code when you reac
 | 1 | Chat core, streaming, provider flag, tenant auth, storage, widget | Browser widget streams a reply from a free hosted model chosen by `LLM_PROVIDER`, falls back to another provider when the first fails, is authenticated by a tenant API key, and stores messages and usage per tenant | ☐ |
 | 2 | Session and long-term memory | Bot uses earlier turns in a conversation, and recalls saved facts across conversations for the same end user | ☐ |
 | 3 | RAG over the GitLab handbook | Answers handbook questions with the source chunks shown; retrieval is limited to the caller's tenant | ☐ |
-| 4 | Tool calling and agent loop (then LangGraph) | Bot uses at least 2 tools through the loop; every call is logged | ☐ |
+| 4 | Single agent with tools and logged runs (Stage A), then flat department agents with a router (Stage B) | Stage A: at least 2 tools, every call in `agent_runs`. Stage B: router picks the correct agent on the test question set. Hierarchy (Stage C) waits until B is stable | ☐ |
 | 5 | Text-to-SQL on Olist | Answers sample questions via a read-only database role; unsafe queries are rejected | ☐ |
 | 6 | Slack/Teams and WhatsApp adapters | One question works through the widget, Slack, and WhatsApp (sandbox) | ☐ |
 | 7 | Multi-tenancy hardening, metering, plans | Two tenants are isolated; per-tenant usage report works | ☐ |
@@ -836,7 +839,7 @@ Rough total at 10 to 20 hours per week: about 10 to 16 weeks (**APPROXIMATE**).
 | Weekly check | Compare hours spent with the 10 to 20 hour target; if a phase runs over by about 50 percent, cut scope rather than add hours |
 | Provider gate | Never hard-code a provider or model name outside `factory.py`; re-check free limits before each phase |
 | Data gate | Only sample or public data goes through free hosted LLMs |
-| Licence gate | Before any public demo or sale, swap test data, move to a paid or commercially licensed LLM tier, and re-check licences (section 14) |
+| Licence gate | Before any public demo or sale, swap test data, move to a paid or commercially licensed LLM tier, and re-check licences (section 15) |
 | Verify gate | Before relying on a library, free tier, or model, check its current docs |
 
 ## 12. Logs
@@ -855,6 +858,8 @@ Rough total at 10 to 20 hours per week: about 10 to 16 weeks (**APPROXIMATE**).
 | 2026-12-12 | Separate `/v1/chat` and `/v1/chat/stream` | Easier to test and learn streaming separately |
 | 2026-12-12 | Free hosted LLMs primary (default Gemini), Ollama as local backup, provider chosen by `LLM_PROVIDER` flag | Stronger models than local ones on this hardware; switching later is a config change |
 | 2026-12-12 | One OpenAI-compatible client plus presets instead of one class per provider | Most free providers offer that endpoint style |
+| 2026-12-13 | Multi-agent built in stages: single agent, flat department agents, then two-level hierarchy, then deeper only where needed | Lower LLM cost per question and easier testing; each stage must pass its check first |
+| 2026-12-13 | Clients choose templates and simple rules; provider creates agents and approves any write-access tool | A badly configured agent can leak data or take wrong actions |
 
 **Parking lot** (ideas for later, not for the current phase)
 
@@ -863,7 +868,111 @@ Rough total at 10 to 20 hours per week: about 10 to 16 weeks (**APPROXIMATE**).
 | Compare with LiteLLM or the `freelm` package for failover design | After Phase 1 |
 | Per-tenant provider choice stored in the database | Phase 7 |
 
-## 13. Test questions for the CEO scenario
+## 13. Multi-agent system (staged)
+
+### 13.1 Stages
+
+| Stage | Agent structure | When |
+| --- | --- | --- |
+| **A: Single agent** | One agent per tenant, with system prompt, tools, and data access. `parent_id` stays empty | Phases 1 to 5 (tools in Phase 4) |
+| **B: Flat set** | Department agents side by side (Finance, Policy/HR, Project Manager per project, Sales/Support), with a router choosing one | Phase 4, after Stage A works |
+| **C: Two levels** | Executive orchestrator, then department agents | After Stage B is stable |
+| **D: Deeper levels** | Head agents with sub-agents, only where a department needs them | Phase 7 or later |
+
+Each stage must pass its own check before the next starts. Stages C and D are config changes (data in `agents.parent_id`), not rewrites.
+
+### 13.2 Example department agents
+
+| Department agent | Does | Uses |
+| --- | --- | --- |
+| Finance | Answers spend and revenue questions, flags budget overruns, drafts expense summaries | Text-to-SQL on finance data, RAG over finance policy |
+| Policy/HR | Answers policy questions, routes exceptions to a human | RAG over handbook and policy documents |
+| Project Manager (one per project) | Tracks status, blockers, deadlines; drafts updates | Tool calls to project tools (e.g. Jira, Trello), memory per project |
+| Sales/Support | Answers order and customer questions | SQL on Olist (test), RAG, tools |
+| Router | Picks the department agent (or up to 2) for each question | Structured output from one LLM call |
+
+### 13.3 Routing
+
+1. One LLM call returns a department ID as structured output.
+2. If the router is unsure, the bot asks the user a clarifying question.
+3. A question may call at most 2 agents, followed by one merge call.
+4. Limits: maximum 3 hops, a timeout per call, one retry, then a plain "cannot answer" message.
+
+### 13.4 Permissions, escalation and audit
+
+- **Permissions are enforced in code**, never only in the prompt: each agent's `tool_allowlist` and `data_sources` are checked before every call. Tenant isolation is enforced by `tenant_id` on every query.
+- **Escalation:** actions above a threshold (set in config) create a row in `approvals` and wait for a human. The agent reports that it is waiting.
+- **Audit trail:** every run is saved in `agent_runs` with agent, input, output, tools used, tokens, and latency. The same rows feed usage metering in Phase 7.
+
+### 13.5 Client access model
+
+| Who | Can do |
+| --- | --- |
+| Provider (you) | Create agents, write system prompts, approve tools with write access, set escalation thresholds |
+| CEO / client | Pick from approved agent templates, connect their own data, set simple rules (e.g. "Finance agent cannot send emails"), view the agent tree and audit log |
+| CEO / client | Cannot edit raw system prompts or add new write-access tools in Stage A to C |
+
+Client self-service creation of agents is a later feature, after permissions and approvals are proven.
+
+### 13.6 Memory
+
+Memory is shared per conversation to start. Per-project and per-user memory come later, in Phase 2 and Phase 7.
+
+### 13.7 Hierarchy (Stage C and later)
+
+```
+CEO (human)
+ └─ Executive Orchestrator Agent
+     ├─ Finance Head Agent
+     │   ├─ Accounts Payable Agent
+     │   └─ Budget Tracking Agent
+     ├─ Policy/HR Head Agent
+     │   └─ Leave & Policy Q&A Agent
+     └─ Projects Head Agent
+         ├─ Project Manager Agent: Project A
+         └─ Project Manager Agent: Project B
+```
+
+Each node has an owner (accountable human), a scope, data access, a parent, and an escalation rule.
+
+### 13.8 Agentic AI principles checklist
+
+Design-level coverage. Each item is a requirement to build and test, not a guarantee. Items marked **Stage** are needed before that stage goes live.
+
+| # | Principle | How the design meets it | Stage |
+| --- | --- | --- | --- |
+| 1 | Least privilege | Each agent has a tool allowlist and data scope, checked in code | A |
+| 2 | Read-only by default | Agents start read-only; write tools are off until approved for that tenant | A |
+| 3 | Human approval for risky actions | Actions above a config threshold create an `approvals` row and wait | A |
+| 4 | Reversibility | Writes go through a draft or dry-run step first; a compensating action is defined for each write tool | A |
+| 5 | Bounded autonomy | Limits per run: max hops, max tool calls, max tokens, timeout, one retry | A |
+| 6 | Kill switch | Three levels: per agent, per tenant, and global, checked before every call | A |
+| 7 | Deterministic control | Known requests use fixed rules before any LLM call; tool arguments and outputs are validated against a schema | A |
+| 8 | Untrusted content | Retrieved documents, emails, and tool outputs are data, never instructions; the agent cannot change its own permissions | A |
+| 9 | Egress control | Agents may call only allowlisted domains and tools; no arbitrary URLs | A |
+| 10 | Secrets handling | Tool credentials are encrypted, scoped per tenant, and never placed in prompts or logs | A |
+| 11 | Idempotency | Every write carries an idempotency key, so a retry cannot duplicate a payment or email | A |
+| 12 | Grounded answers | Answers must cite retrieved sources; if retrieval is empty, the agent says it does not know | A |
+| 13 | Transparency | The user sees which agent answered and the sources used | A |
+| 14 | Graceful failure | On error or limit breach, the run stops with a clear message and no partial writes | A |
+| 15 | Typed agent contract | Agent-to-agent messages follow a fixed JSON schema | C |
+| 16 | Permission-aware merge | The merge step can only use content the end user is allowed to see from each source agent | B |
+| 17 | Deterministic routing check | Router output is validated; unknown department IDs are rejected and trigger a clarifying question | B |
+| 18 | Evaluation before trust | Router and answer test sets with pass thresholds; a stage cannot start until the previous one meets them | B |
+| 19 | Regression testing | Test sets re-run after every prompt, model, or tool change | B |
+| 20 | Observability | Trace for each run; failed run defined as error, limit breach, or ungrounded answer | A |
+| 21 | Reproducibility | `agent_runs` stores model, model version, prompt version, temperature, and tool versions | A |
+| 22 | Cost control | Per-tenant monthly budget, per-run token cap, and a stop rule when the free quota is exhausted | A |
+| 23 | Privacy | PII redacted in logs; retention period set per tenant; client data never sent to a provider that trains on it | A |
+| 24 | Ownership and accountability | Every agent has a named human owner who receives its escalations | A |
+| 25 | Model fallback safety | A fallback model must pass the same tests before it can take over | B |
+| 26 | Human oversight review | Owners review a sample of runs each week; the review is logged | 7 |
+| 27 | Incident response | Runbook for a bad agent: disable it, review its `agent_runs`, notify the owner | 7 |
+| 28 | Compliance review | Legal and data-protection review before real customer data (see section 15) | Before sale |
+
+**Known limits of this design:** no proof of safety, prompt injection is reduced but not eliminated, and LLM output is never fully predictable. Items 7, 8, and 18 need the most testing.
+
+## 14. Test questions for the CEO scenario
 
 | Question | Tests |
 | --- | --- |
@@ -873,13 +982,16 @@ Rough total at 10 to 20 hours per week: about 10 to 16 weeks (**APPROXIMATE**).
 | "Email the top 5 late sellers a warning" | Tool action with approval |
 | "Remember I only care about the Southeast region" | User memory |
 
-## 14. Risks and VERIFY list
+## 15. Risks and VERIFY list
 
 | Item | Why |
 | --- | --- |
 | Free-tier data use | Several free tiers may log or train on prompts; use sample data only |
 | Free-tier commercial terms | Some tiers are non-commercial or trial-only (e.g. Cohere trial, NVIDIA NIM); confirm before selling anything |
 | Free-tier volatility | Limits, models, and even free access change without notice; keep fallbacks and re-check often |
+| Agent cost per question | Each routed question costs at least 2 LLM calls (route, answer), 3 or more with a merge; small free daily caps run out fast |
+| Routing accuracy | Unvalidated; test the router on real mistakes before trusting it |
+| Agent test data | GitLab covers the Policy agent and Olist covers Sales/Orders; Finance and Project Manager agents need synthetic data or mock tools |
 | Preset model names and URLs | Taken from community lists and docs; confirm each with your own key |
 | Gemini regional terms | Terms reportedly require paid services when serving end users in EEA/CH/UK |
 | Groq limit change | One source claims a cap drop on 14 December 2026; check your console |
