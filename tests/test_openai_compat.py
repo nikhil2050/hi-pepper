@@ -120,6 +120,16 @@ def test_stream_raises_on_http_error():
         collect(make_client(handler))
 
 
+def test_stream_stops_cleanly_without_done_marker():
+    body = 'data: {"choices":[{"delta":{"content":"A"}}]}\n'
+
+    def handler(request):
+        return httpx.Response(200, content=body.encode())
+
+    assert collect(make_client(handler)) == "A"
+
+
+
 def test_stream_sends_stream_flag():
     seen = {}
 

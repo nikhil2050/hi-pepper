@@ -122,3 +122,26 @@ def test_stream_raises_on_http_error():
 
     with pytest.raises(httpx.HTTPStatusError):
         collect(make_client(handler))
+
+
+def test_stream_stops_cleanly_without_done_flag():
+    body = '{"message":{"content":"A"},"done":false}\n'
+
+    def handler(request):
+        return httpx.Response(200, content=body.encode())
+
+    assert collect(make_client(handler)) == "A"
+
+
+def test_stream_skips_empty_content_chunks():
+    body = (
+        '{"message":{"content":""},"done":false}\n'
+        '{"message":{"content":"ok"},"done":false}\n'
+        '{"done":true}\n'
+    )
+
+    def handler(request):
+        return httpx.Response(200, content=body.encode())
+
+    assert collect(make_client(handler)) == "ok"
+
