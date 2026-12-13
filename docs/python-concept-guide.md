@@ -38,3 +38,31 @@ example `Literal["system", "user", "assistant"]`.
 
 **Why here:** it rejects unsupported roles such as `"robot"` at validation time,
 so the rest of the code never has to guard against arbitrary role strings.
+
+## Server-Sent Events (SSE) and `data:` lines
+
+**What:** Server-Sent Events is a one-way streaming format carried over a normal HTTP
+response. The server keeps the response open and writes small text events. An event is made
+of field lines such as `data: ...`, and a **blank line** marks the end of that event.
+
+**Why here:** `/v1/chat/stream` sends one event per token:
+
+```text
+data: {"token": "Hello"}
+
+data: {"token": "!"}
+
+data: [DONE]
+
+```
+
+- `data:` is SSE syntax, not JSON and not Python. It tells the client that the rest of the
+  line is the event payload.
+- The payload is JSON (`{"token": "Hello"}`) so spaces, quotes, and newlines inside a token
+  are encoded safely. The server creates it with `json.dumps(...)`.
+- The blank line is required: it tells the client "this event is complete". `curl -N` prints
+  events as they arrive instead of buffering the whole response.
+- `[DONE]` is this application's end marker. It is **not** JSON, so a client should check for
+  it before calling `json.loads(...)`. The HTTP response also closes after it.
+- This is not a WebSocket. The client sends one normal POST request, and the server streams
+  events back in one direction.

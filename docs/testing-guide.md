@@ -176,6 +176,9 @@ test never requires an edit.
 
 ## 6. Test the HTTP API end to end
 
+See [`api-guide.md`](api-guide.md) for the copy-paste server and `curl` walkthrough, including
+SSE output. The short version:
+
 ```bash
 uvicorn backbone.main:app --app-dir src --port 8000
 ```
