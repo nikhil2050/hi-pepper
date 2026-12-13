@@ -1,0 +1,14 @@
+# pyproject.toml
+# Repository-level config file that Python tooling reads automatically from the project root.
+# Today it only configures pytest; no packaging metadata is defined yet, so this project is run from source rather than installed.
+#
+# Beginner: TOML is an INI-like format.
+# A `[dotted.table]` header starts a section, `key = value` sets one option in it.
+
+# Settings for pytest, the test runner. This exact table name is what pytest looks for; a separate `pytest.ini` or `setup.cfg` is not needed.
+[tool.pytest.ini_options]
+
+# Beginner: `pythonpath` tells pytest to add these folders to `sys.path` — the list of places Python searches when it runs an `import`. 
+# Our code lives under `src/backbone/`, so adding `src` lets tests write `from backbone import ...` without installing the package first (`pip install -e .`). 
+# This affects test runs only, not `python main.py`.
+pythonpath = ["src"]
