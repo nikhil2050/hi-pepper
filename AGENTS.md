@@ -212,6 +212,24 @@ Session · Trace · Span · Generation · Event · User · Tags · Version · Sc
 - Mark uncertain library APIs, model names, or limits with a `VERIFY` comment and check
   current docs before relying on them.
 
+### Ollama is the last option — do not install it
+
+The maintainer will not install Ollama. It is a documented fallback in the roadmap, not a
+default, and never a prerequisite.
+
+- **Never install it for the user** — no `brew install ollama`, no `ollama pull`, no
+  `docker run ollama`, no model weights downloaded into the repo or the machine.
+- **Never add it as a dependency.** No `ollama`/`langchain-ollama` entry in
+  `requirements.txt`, and never make setup, tests, or `main.py` require a running local
+  server.
+- **Never make it the default.** Hosted free-tier providers (Gemini, then Groq/OpenRouter)
+  are the primary path, selected through `LLM_PROVIDER`. Ollama may appear only as the final
+  entry in a fallback chain or as an optional adapter that is off by default.
+- If a task appears to need a local model, **stop and ask first**; propose a hosted
+  free-tier equivalent instead.
+- Any Ollama code that does exist must stay optional and lazily imported, so the project
+  runs with it completely absent.
+
 ---
 
 ## 9. When implementing a new feature
@@ -224,6 +242,8 @@ Session · Trace · Span · Generation · Event · User · Tags · Version · Sc
 6. Instrument with the root span + `propagate_attributes`, events, and post-run scores.
 7. Update `main.py` with a runnable test case and run it end-to-end.
 8. If a pattern deviates from `sample/`, note why in a comment or in `docs/`.
+9. **Stop before committing.** Propose a Conventional Commit message and wait for approval
+   (see §10) — never `git commit` or `git push` on your own.
 
 ### Anti-patterns (avoid)
 - A single mega-prompt doing search + extraction + prose in one call.
@@ -233,3 +253,84 @@ Session · Trace · Span · Generation · Event · User · Tags · Version · Sc
 - Hard-coded `dict.get(key, default)` where the key may exist as `None` (use `or`).
 - Swallowing agent/parse errors without emitting an event.
 - Legacy `AgentExecutor` in new LangChain 1.x code.
+
+---
+
+## 10. Git: commit and push discipline
+
+### Never commit or push automatically
+
+Committing and pushing are **human-approved actions**, not part of finishing a task.
+
+- Do **not** run `git commit`, `git push`, `git commit --amend`, `git rebase`, `git tag`, or
+  open/merge a pull request unless the maintainer explicitly asks **in that same turn**.
+- Editing files is fine. Leaving changes uncommitted and unstaged is the default end state.
+- When the work is done, **stop and report**: list the changed files and propose a commit
+  message. Wait for approval.
+- A previous approval never carries forward. "Commit the last one" does not authorize
+  committing the next change; ask again.
+- Never bypass this with `--no-verify`, never force-push a shared branch
+  (`main`, `release/*`), and never rewrite published history without written approval.
+- If a push is requested and auth is missing, report the blocker; do not attempt credential
+  workarounds or store tokens in files.
+
+### Commit message format — Conventional Commits (mandatory)
+
+Every commit message, and every git/PR/code-change description, MUST be:
+
+```
+<type>(<scope>): <short imperative description>
+```
+
+Example: `feat(agents): add sql_agent with read-only query guard`
+
+**1. Allowed types** — pick exactly one:
+
+| type | use for |
+| --- | --- |
+| `feat` | a new feature or capability |
+| `fix` | a bug fix |
+| `refactor` | restructuring code without changing behaviour |
+| `perf` | performance improvements |
+| `docs` | documentation only |
+| `chore` | config, build, tooling, or dependency updates |
+
+**2. Allowed scopes** — map directly to the modules shipped in this repository:
+
+| scope | covers |
+| --- | --- |
+| `agents` | `agents/*_agent.py` — one scope for the agent layer |
+| `orchestrator` | LangGraph wiring, state contract, graph nodes |
+| `tools` | `tools.py` and `ALL_TOOLS` |
+| `guardrails` | `guardrails.py` input/output safety |
+| `evaluators` | `evaluators.py` scoring |
+| `config` | `config.py`, `.env.example`, model/limit constants |
+| `main` | `main.py` CLI entry point |
+| `sample` | the `sample/` reference implementation |
+| `docs` | `docs/` and top-level Markdown (`AGENTS.md`, `README.md`) |
+| `deps` | `requirements.txt`, dependency bumps |
+| `ci` | `.github/`, agent pointer files, lint/format config |
+| `repo` | repo-wide chores that fit nothing above (`.gitignore`, layout) |
+
+Rules for the message itself:
+
+- Description is **imperative, lowercase, no trailing period**, ≤ 72 characters:
+  `fix(tools): cap tavily results at five` — not `Fixed the tavily tool.`
+- One logical change per commit; do not mix a `feat` and a `chore` in one message.
+- Add a scope whenever the change is confined to one module above. Omit the scope
+  (`chore: ...`) only when the change genuinely spans the whole repo.
+- Use the body (separated by a blank line) for *why*, not *what*; wrap at 72 columns.
+- Mark breaking changes with `!` after the type/scope and a `BREAKING CHANGE:` footer:
+  `refactor(orchestrator)!: make state keys required`.
+- Reference issues in the footer: `Refs: #12` / `Closes: #34`.
+
+### Proposed commit message is part of the hand-off
+
+When reporting completed work, always include a ready-to-run suggestion:
+
+```
+git add -A
+git commit -m "feat(guardrails): block prompts longer than the configured cap"
+```
+
+Do not execute it until the maintainer says so.
