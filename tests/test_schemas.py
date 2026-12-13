@@ -16,6 +16,11 @@ def test_message_rejects_unknown_role():
         Message(role="tool", content="hi")
 
 
+def test_message_rejects_robot_role():
+    with pytest.raises(ValidationError):
+        Message(role="robot", content="hi")
+
+
 def test_message_requires_content():
     with pytest.raises(ValidationError):
         Message(role="user")

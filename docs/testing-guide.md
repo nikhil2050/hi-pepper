@@ -239,9 +239,9 @@ Expected: `422` and `422`.
 | Primary provider key removed | fallback list is tried; warning logged per skip |
 | All providers down | 500 with `All LLM providers failed` in the log |
 
-When a provider returns 401, 403, 404, or 429, check in this order: key present, model name
-still offered, endpoint URL, daily quota. Free model names change often — see the `VERIFY`
-comments in `src/backbone/llm/factory.py`.
+When a provider returns 401, 403, 404, or 429, work through the ordered checklist in
+[Live provider failures](#live-provider-failures-401-403-404-429) under section 10. Free
+model names change often — see the `VERIFY` comments in `src/backbone/llm/factory.py`.
 
 ---
 
@@ -305,15 +305,94 @@ shell or by creating that file **by hand**; never by having an agent read the ro
 
 ## 10. Troubleshooting
 
+### Live provider failures (401, 403, 404, 429)
+
+Run the live check first:
+
+```bash
+LLM_PROVIDER=gemini PYTHONPATH=src python scripts/try_llm.py
+```
+
+The script makes **two** calls — one normal reply, then one streamed reply — so a quota error
+can appear after the first line succeeds. Check the failure in this order.
+
+#### 1. Is the key set?
+
+This prints only `set` or `missing`, never the key itself:
+
+```bash
+PYTHONPATH=src python - <<'PY'
+from backbone.config import get_settings
+
+s = get_settings()
+print("GEMINI_API_KEY:", "set" if s.gemini_api_key else "missing")
+print("provider:", s.llm_provider)
+print("model:", s.llm_model or "preset default")
+print("fallbacks:", s.llm_fallbacks)
+PY
+```
+
+- `missing` — add `GEMINI_API_KEY` to `.env` by hand, or export it for one run.
+- `set` but still `401` — regenerate the key in AI Studio and replace it. Check for quotes,
+  spaces, or a copied newline.
+- `provider` must be `gemini`; a different value means `LLM_PROVIDER` is overriding your
+  expectation.
+
+#### 2. Is the model name still available?
+
+```bash
+PYTHONPATH=src python -c "from backbone.llm.factory import PRESETS; print(PRESETS['gemini'])"
+```
+
+This prints the endpoint and default model, still without the key. If the model was retired,
+override it with one currently listed in AI Studio:
+
+```bash
+LLM_PROVIDER=gemini LLM_MODEL=<current-model-id> PYTHONPATH=src python scripts/try_llm.py
+```
+
+#### 3. Is the endpoint correct?
+
+The Gemini preset should use:
+
+```text
+https://generativelanguage.googleapis.com/v1beta/openai
+```
+
+If the printed value differs, fix the preset in `factory.py` or use the `custom` provider
+with `LLM_BASE_URL`.
+
+#### 4. Has the quota been reached?
+
+Check your quota in Google AI Studio's console. Free tiers have per-minute and per-day caps.
+Wait for the reset, reduce calls, or switch provider.
+
+#### Status-specific fixes
+
+| Status | Usually means | Fix |
+| --- | --- | --- |
+| **401 Unauthorized** | Key missing, wrong, revoked, or from a different provider | Recheck `GEMINI_API_KEY`; regenerate it; confirm `LLM_PROVIDER=gemini` |
+| **403 Forbidden** | Key is valid but access is blocked: API not enabled, project restriction, region/terms, or billing requirement | Enable the Gemini API in the Google Cloud project tied to the key; check AI Studio terms for your region |
+| **404 Not Found** | Model ID retired or renamed, or wrong endpoint/model combination | Set `LLM_MODEL` to a current model from AI Studio; verify the preset URL |
+| **429 Too Many Requests** | Free-tier requests-per-minute or requests-per-day quota exhausted | Wait for the reset, reduce calls, or switch provider with `LLM_PROVIDER=groq` / `openrouter` |
+
+#### Does the fallback chain still work?
+
+```bash
+LLM_PROVIDER=gemini LLM_FALLBACKS=groq,openrouter PYTHONPATH=src python scripts/try_llm.py
+```
+
+The fallback client logs a warning for each provider that fails. Every fallback provider needs
+its own key. If all fail, it raises `RuntimeError: All LLM providers failed`.
+
+### Other common errors
+
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
 | `ModuleNotFoundError: No module named 'backbone'` | pytest run outside the repo root, or `pyproject.toml` missing | `cd` to the repo root; check `[tool.pytest.ini_options] pythonpath` |
 | `ModuleNotFoundError` in `scripts/try_llm.py` | missing `PYTHONPATH=src` | prefix the command with `PYTHONPATH=src` |
 | `Set GEMINI_API_KEY to use provider 'gemini'` | key not in env or `.env` | add it to `.env` by hand, or export it for one run |
 | `All LLM providers failed` | every provider rejected the request | run section 5 and read the per-provider warnings |
-| `401` / `403` | bad or expired key | reissue in the provider console |
-| `404` | model name retired | update the preset in `factory.py` (centralized on purpose) |
-| `429` | free-tier quota | wait, or switch `LLM_PROVIDER` |
 | `405` on `/v1/chat` | plain `GET` against a `POST` route | add `-X POST` |
 | Shell command refused because it mentions `.env` | OpenCode deny rule from `opencode.json` | read `.env.example` with the editor/read tool instead; only the maintainer handles `.env` |
 | `docker compose` fails | Docker not running | start Docker Desktop, or skip; tests do not need it |
